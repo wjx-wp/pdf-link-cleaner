@@ -1,0 +1,86 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install test dependencies
+        run: python -m pip install -e ".[test]"
+      - name: Run tests
+        run: python -m pytest
+
+  build-windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install build dependencies
+        run: python -m pip install -e . "pyinstaller>=6,<7"
+      - name: Build Windows executable
+        run: >-
+          python -m PyInstaller --noconfirm --clean --onefile --console
+          --name PDF-Link-Cleaner-Windows-x64 src/pdf_link_cleaner.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PDF-Link-Cleaner-Windows-x64
+          path: dist/PDF-Link-Cleaner-Windows-x64.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  build-macos:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install build dependencies
+        run: python -m pip install -e . "pyinstaller>=6,<7"
+      - name: Build macOS app
+        run: >-
+          python -m PyInstaller --noconfirm --clean --windowed
+          --name "PDF Link Cleaner" src/pdf_link_cleaner.py
+      - name: Ad-hoc sign and verify app
+        run: |
+          codesign --force --deep --sign - "dist/PDF Link Cleaner.app"
+          codesign --verify --deep --strict --verbose=2 "dist/PDF Link Cleaner.app"
+      - name: Create macOS zip
+        run: >-
+          ditto -c -k --sequesterRsrc --keepParent
+          "dist/PDF Link Cleaner.app"
+          "PDF-Link-Cleaner-macOS-${{ matrix.arch }}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PDF-Link-Cleaner-macOS-${{ matrix.arch }}
+          path: PDF-Link-Cleaner-macOS-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          retention-days: 14
